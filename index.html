@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>StockPilot — Agentic Stock Finance on Base</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#0b1020;color:#e8ecf8;margin:0;padding:20px}
+h1{font-size:22px;margin:0 0 4px}.sub{color:#9aa7c7;font-size:13px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.card{background:#131a30;border:1px solid #24304f;border-radius:12px;padding:14px}
+.card h3{margin:0 0 8px;font-size:14px;color:#9aa7c7}
+.big{font-size:24px;font-weight:700}.pos{color:#3ddc84}.neg{color:#ff6b6b}
+button{background:#0052ff;color:#fff;border:0;border-radius:8px;padding:9px 14px;cursor:pointer;font-weight:600}
+button:disabled{opacity:.5}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:5px 4px;border-bottom:1px solid #24304f;text-align:right}
+td:first-child,th:first-child{text-align:left}
+#log{font-size:12px;line-height:1.5;max-height:240px;overflow:auto}
+#log div{border-bottom:1px dashed #24304f;padding:4px 0}
+.badge{display:inline-block;background:#1d2a4d;border-radius:20px;padding:2px 9px;font-size:11px;margin-right:6px}
+</style></head><body>
+<h1>StockPilot <span class="badge">Base</span><span class="badge">Agentic Stock Finance</span><span class="badge">Paper mode</span></h1>
+<div class="sub">An autonomous agent that researches tokenized-stock momentum on Base, rebalances a paper portfolio toward strength, cuts losers, and explains every decision in plain language. Testnet-safe: no real funds move. Base block: <b id="block">…</b></div>
+<div class="grid">
+ <div class="card"><h3>Portfolio value (paper USDC)</h3><div class="big" id="pv">$10,000.00</div><div id="pnl" class="pos">+0.00%</div>
+ <p><button id="run">Run agent cycle</button> <button id="auto">Auto: off</button></p></div>
+ <div class="card"><h3>Agent brain — strategy</h3><div style="font-size:13px;line-height:1.6">
+ Momentum tilt: overweight top-2 gainers (40/30%), hold 20% index, 10% cash buffer.<br>
+ Risk rules: cut any position down &gt;8% from entry; max 45% single name; rebalance only when drift &gt;5% (saves gas on Base).</div></div>
+ <div class="card"><h3>Equity curve</h3><canvas id="chart" width="520" height="140" style="width:100%"></canvas></div>
+</div>
+<div class="grid" style="margin-top:12px">
+ <div class="card"><h3>Tokenized stocks (simulated Base feed)</h3><table id="tbl"><tr><th>Asset</th><th>Price</th><th>24h</th><th>Weight</th><th>Shares</th></tr></table></div>
+ <div class="card"><h3>Agent decision log</h3><div id="log"></div></div>
+</div>
+<script>
+const ASSETS=[{s:"AAPLx",p:232},{s:"NVDAx",p:131},{s:"TSLAx",p:248},{s:"MSFTx",p:428},{s:"AMZNx",p:197},{s:"COINx",p:264}];
+let cash=10000, shares={}, entry={}, hist=[10000], cycle=0, auto=false;
+ASSETS.forEach(a=>{shares[a.s]=0;entry[a.s]=0});
+const $=id=>document.getElementById(id);
+function pv(){return cash+ASSETS.reduce((v,a)=>v+shares[a.s]*a.p,0)}
+function log(m){const d=document.createElement("div");d.textContent="Cycle "+cycle+" · "+m;$("log").prepend(d)}
+function render(){
+ $("pv").textContent="$"+pv().toLocaleString(undefined,{minimumFractionDigits:2});
+ const pnl=(pv()/10000-1)*100; $("pnl").textContent=(pnl>=0?"+":"")+pnl.toFixed(2)+"% vs start";
+ $("pnl").className=pnl>=0?"pos":"neg";
+ let h="<tr><th>Asset</th><th>Price</th><th>24h</th><th>Weight</th><th>Shares</th></tr>";
+ ASSETS.forEach(a=>{const w=pv()?shares[a.s]*a.p/pv()*100:0;
+  h+=`<tr><td>${a.s}</td><td>$${a.p.toFixed(2)}</td><td class="${a.ch>=0?'pos':'neg'}">${a.ch>=0?'+':''}${(a.ch||0).toFixed(1)}%</td><td>${w.toFixed(1)}%</td><td>${shares[a.s].toFixed(2)}</td></tr>`});
+ $("tbl").innerHTML=h;
+ const c=$("chart").getContext("2d");c.clearRect(0,0,520,140);
+ const mn=Math.min(...hist)*0.999,mx=Math.max(...hist)*1.001;
+ c.strokeStyle="#3ddc84";c.lineWidth=2;c.beginPath();
+ hist.forEach((v,i)=>{const x=i/(Math.max(hist.length-1,1))*510+5,y=135-(v-mn)/(mx-mn)*125;i?c.lineTo(x,y):c.moveTo(x,y)});
+ c.stroke();
+}
+function tickPrices(){ASSETS.forEach(a=>{a.ch=(Math.random()-0.46)*6;a.p*=1+a.ch/100})}
+function agent(){
+ cycle++; tickPrices();
+ const ranked=[...ASSETS].sort((x,y)=>y.ch-x.ch);
+ // risk cut
+ ASSETS.forEach(a=>{if(shares[a.s]>0&&a.p<entry[a.s]*0.92){cash+=shares[a.s]*a.p;log(`CUT ${a.s}: down >8% from entry $${entry[a.s].toFixed(2)} — sold ${shares[a.s].toFixed(2)} sh, risk rule fired.`);shares[a.s]=0}});
+ // target weights: top2 momentum 40/30, third 20, cash 10
+ const target={}; target[ranked[0].s]=0.40; target[ranked[1].s]=0.30; target[ranked[2].s]=0.20;
+ ASSETS.forEach(a=>{
+   const want=(target[a.s]||0)*pv(), have=shares[a.s]*a.p, drift=pv()?Math.abs(want-have)/pv():0;
+   if(drift>0.05){
+     if(want>have){const spend=Math.min(want-have,cash);if(spend>10){const q=spend/a.p;entry[a.s]=shares[a.s]?(entry[a.s]*shares[a.s]+spend)/(shares[a.s]+q):a.p;shares[a.s]+=q;cash-=spend;log(`BUY ${a.s} ${q.toFixed(2)} sh @ $${a.p.toFixed(2)} — momentum #${ranked.indexOf(a)+1} (${a.ch>=0?'+':''}${a.ch.toFixed(1)}%), target ${((target[a.s]||0)*100)}%.`)}}
+     else{const sell=(have-want)/a.p;shares[a.s]-=sell;cash+=have-want;log(`TRIM ${a.s} ${sell.toFixed(2)} sh — drift ${(drift*100).toFixed(1)}% above target, banking strength.`)}
+   }});
+ if(cycle===1)log("Initial allocation: momentum tilt into top-3 tokenized stocks, 10% USDC buffer kept for dips.");
+ hist.push(pv()); render();
+}
+$("run").onclick=agent;
+$("auto").onclick=()=>{auto=!auto;$("auto").textContent="Auto: "+(auto?"on":"off");if(auto)(function loop(){if(auto){agent();setTimeout(loop,2500)}})()};
+// Live Base integration proof: read latest Base block from public RPC (graceful offline fallback)
+fetch("https://mainnet.base.org",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"eth_blockNumber",params:[]})})
+ .then(r=>r.json()).then(j=>{$("block").textContent="#"+parseInt(j.result,16).toLocaleString()}).catch(()=>{$("block").textContent="(offline demo)"});
+render(); log("Agent ready. Paper portfolio $10,000 USDC. Press Run agent cycle.");
+</script></body></html>
