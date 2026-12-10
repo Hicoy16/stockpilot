@@ -26,7 +26,7 @@ const email = "oklah0389@gmail.com";
 document.getElementById('go').onclick = () => {
   const t = document.getElementById('tok').value.trim();
   if (!t) { document.getElementById('msg').textContent = 'Kotaknya masih kosong, paste token dulu ya.'; return; }
-  const b64 = btoa(email + ':' + t);
+  const b64 = 'Basic ' + btoa(email + ':' + t);
   const out = document.getElementById('out');
   out.textContent = b64;
   out.style.display = 'block';
